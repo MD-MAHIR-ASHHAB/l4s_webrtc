@@ -18,7 +18,8 @@ namespace webrtc {
 class ScreamExperimentLogger {
  public:
   ScreamExperimentLogger() {
-    std::fprintf(stderr, "C11_CONTROLLER_ACTIVE SCReAMv2\n");
+    std::fprintf(stderr, "C12_CONTROLLER_ACTIVE SCReAMv2-no-ECN\n");
+    std::fprintf(stderr, "C12_ECN_DISABLED supports_ecn_adaptation=0\n");
     const char* mode = std::getenv("L4S_EXPORT_ON_REQUEST");
     request_only_ = mode && std::string(mode) == "1";
     std::fprintf(stderr, "METRICS_EXPORT_MODE request_only=%d\n", request_only_ ? 1 : 0);
@@ -78,11 +79,11 @@ class ScreamExperimentLogger {
     }
     if (!feedback_seen_) {
       feedback_seen_ = true;
-      std::fprintf(stderr, "C11_TRANSPORT_FEEDBACK_RECEIVED\n");
+      std::fprintf(stderr, "C12_TRANSPORT_FEEDBACK_RECEIVED\n");
     }
     if (ecn_supported && !ecn_seen_) {
       ecn_seen_ = true;
-      std::fprintf(stderr, "C11_ECN_FEEDBACK_CAPABLE\n");
+      std::fprintf(stderr, "C12_UNEXPECTED_ECN_FEEDBACK\n");
     }
   }
   void Tick(int64_t local_us, double target_mbps, double acked_mbps) {
@@ -119,7 +120,7 @@ class ScreamExperimentLogger {
   }
   // Request token and atomic acknowledgement match experiment_common.py.
   void ExportIfRequested(bool force = false) {
-    const std::string filename = "l4s_test_c11.json";
+    const std::string filename = "l4s_test_c12.json";
     FILE* request = std::fopen((filename + ".export_request").c_str(), "r");
     std::string token;
     bool valid = false;
@@ -166,7 +167,7 @@ class ScreamExperimentLogger {
     if (std::fclose(out) != 0) ok = false;
     if (ok && std::rename(ack_temp.c_str(), ack.c_str()) == 0) {
       std::remove((filename + ".export_request").c_str());
-      std::fprintf(stderr, "METRICS_FINAL_EXPORT filename=l4s_test_c11.json\n");
+      std::fprintf(stderr, "METRICS_FINAL_EXPORT filename=l4s_test_c12.json\n");
     }
   }
  private:

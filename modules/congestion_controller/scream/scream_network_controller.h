@@ -50,7 +50,9 @@ class ScreamNetworkController : public NetworkControllerInterface {
   NetworkControlUpdate OnNetworkStateEstimate(NetworkStateEstimate) override;
 
   bool SupportsEcnAdaptation() const override {
-    return params_.supports_ecn_adaptation.Get();
+    // C12_NO_ECN: keep SCReAMv2/RFC8888, but never advertise ECN adaptation.
+    // Ect1Policy therefore sends Not-ECT rather than ECT(1).
+    return false;
   }
 
  private:

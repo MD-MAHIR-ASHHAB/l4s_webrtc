@@ -100,7 +100,7 @@ ScreamV2Parameters::ScreamV2Parameters(const FieldTrialsView* trials)
                                  TimeDelta::Millis(100)),
       resume_when_total_fits_cwnd("ResumeWhenTotalFitsCwnd", true),
       safe_reset_on_route_change("SafeResetOnRouteChange", true),
-      supports_ecn_adaptation("SupportsEcnAdaptation", true) {
+      supports_ecn_adaptation("SupportsEcnAdaptation", false) {
   ParseFieldTrial(
       {&min_ref_window,
        &l4s_avg_g,
