@@ -580,6 +580,8 @@ webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnNetworkAvailability
 }
 
 webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnNetworkRouteChange(NetworkRouteChange msg) {
+  // Observation only: no estimator output enters control decisions.
+  if (metrics_collector_) metrics_collector_->ResetForwardQueueDelay();
   NetworkControlUpdate update;
   
   RTC_LOG(LS_INFO) << "L4S: OnNetworkRouteChange called";
@@ -900,6 +902,9 @@ webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnTransportLossReport
 }
 
 webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnTransportPacketsFeedback(TransportPacketsFeedback msg) {
+  // Observation only: no estimator output enters control decisions.
+  if (metrics_enabled_ && metrics_collector_)
+    metrics_collector_->LogForwardQueueDelay(msg);
   NetworkControlUpdate update;
 
     // Update throughput calculation
