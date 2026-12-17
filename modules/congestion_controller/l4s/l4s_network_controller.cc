@@ -695,6 +695,8 @@ webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnNetworkAvailability
 }
 
 webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnNetworkRouteChange(NetworkRouteChange msg) {
+  // Observation only: no estimator output enters control decisions.
+  if (metrics_collector_) metrics_collector_->ResetForwardQueueDelay();
   NetworkControlUpdate update;
   ecn_supported_ = false;
   last_congestion_signal_ = Timestamp::MinusInfinity();
@@ -928,6 +930,9 @@ webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnTransportLossReport
 }
 
 webrtc::NetworkControlUpdate webrtc::L4SNetworkController::OnTransportPacketsFeedback(TransportPacketsFeedback msg) {
+  // Observation only: no estimator output enters control decisions.
+  if (metrics_enabled_ && metrics_collector_)
+    metrics_collector_->LogForwardQueueDelay(msg);
   NetworkControlUpdate update;
   UpdateThroughputWindow(msg);
   UpdateAllBandwidthEstimators(msg);

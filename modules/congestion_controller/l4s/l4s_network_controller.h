@@ -2,6 +2,7 @@
 #define MODULES_CONGESTION_CONTROLLER_L4S_L4S_NETWORK_CONTROLLER_H_
 
 #include <deque>
+#include <utility>
 #include <memory>
 #include <optional>
 #include <string>
@@ -171,6 +172,8 @@ public:
 
   void LogDelayMetrics(Timestamp at_time, TimeDelta rtt, TimeDelta one_way_delay, TimeDelta jitter);
   void LogLossReport(const TransportLossReport& report);
+  void LogForwardQueueDelay(const TransportPacketsFeedback& feedback);
+  void ResetForwardQueueDelay();
 
   void LogLossMetrics(Timestamp at_time, double loss_fraction, int packets_lost);
   void LogCongestionMetrics(Timestamp at_time, int ce_count, int ect_count, double congestion_ratio);
@@ -183,6 +186,11 @@ private:
   void UpdateThroughputStats(DataRate actual_bitrate);
   void UpdateDelayStats(TimeDelta rtt, TimeDelta one_way_delay);
   void UpdateLossStats(double loss_fraction);
+
+  // Observation-only state; never read by the congestion controller.
+  std::deque<std::pair<int64_t, double>> forward_delay_minima_;
+  int64_t forward_delay_last_feedback_us_ = -1;
+  int64_t forward_delay_start_us_ = -1;
 
   test::MetricsLogger* logger_;
   std::string test_case_name_;
