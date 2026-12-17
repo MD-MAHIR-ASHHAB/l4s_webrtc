@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include <deque>
+#include <utility>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -74,6 +75,8 @@ class GCCMetricsCollector {
   void LogDelayMetrics(Timestamp at_time, TimeDelta rtt, TimeDelta one_way_delay, 
                       TimeDelta jitter = TimeDelta::Zero());
   void LogLossReport(const TransportLossReport& report);
+  void LogForwardQueueDelay(const TransportPacketsFeedback& feedback);
+  void ResetForwardQueueDelay();
 
    void LogLossMetrics(Timestamp at_time, double loss_fraction, int packets_lost);
   
@@ -89,6 +92,11 @@ class GCCMetricsCollector {
 
   
  private:
+  // Observation-only state; never read by the congestion controller.
+  std::deque<std::pair<int64_t, double>> forward_delay_minima_;
+  int64_t forward_delay_last_feedback_us_ = -1;
+  int64_t forward_delay_start_us_ = -1;
+
   test::MetricsLogger* logger_;
   std::string test_case_name_;
   Clock* clock_;
