@@ -1,6 +1,9 @@
 #include "modules/congestion_controller/l4s/l4s_network_controller.h"
 
 #include <cstdio>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <cstdlib>
 #include <string>
 #include <unistd.h>
@@ -446,3 +449,62 @@ void L4SMetricsCollector::UpdateLossStats(double loss_fraction) {
 }
 
 }  // namespace webrtc
+// Observation-only forward delay estimator. The adapter clock offset cancels
+// against a rolling baseline. Values are not absolute one-way latency and are
+// not intended to reproduce SCReAM's filters or congestion decisions.
+void webrtc::L4SMetricsCollector::ResetForwardQueueDelay() {
+  forward_delay_minima_.clear();
+  forward_delay_last_feedback_us_ = -1;
+  forward_delay_start_us_ = -1;
+}
+
+void webrtc::L4SMetricsCollector::LogForwardQueueDelay(
+    const TransportPacketsFeedback& feedback) {
+  if (!feedback.feedback_time.IsFinite()) return;
+  const int64_t now = feedback.feedback_time.us();
+  if (forward_delay_last_feedback_us_ != -1 &&
+      (now < forward_delay_last_feedback_us_ ||
+       now - forward_delay_last_feedback_us_ > 60000000)) {
+    ResetForwardQueueDelay();
+  }
+  double lo = std::numeric_limits<double>::infinity();
+  double hi = -std::numeric_limits<double>::infinity();
+  int count = 0;
+  for (const auto& packet : feedback.packet_feedbacks) {
+    if (!packet.receive_time.IsFinite() ||
+        !packet.sent_packet.send_time.IsFinite()) continue;
+    const double relative_ms =
+        (packet.receive_time - packet.sent_packet.send_time).ms<double>();
+    if (!std::isfinite(relative_ms)) continue;
+    lo = std::min(lo, relative_ms);
+    hi = std::max(hi, relative_ms);
+    ++count;
+  }
+  if (!count) return;
+  forward_delay_last_feedback_us_ = now;
+  if (forward_delay_start_us_ == -1) forward_delay_start_us_ = now;
+  while (!forward_delay_minima_.empty() &&
+         forward_delay_minima_.front().first < now - 60000000)
+    forward_delay_minima_.pop_front();
+  while (!forward_delay_minima_.empty() &&
+         forward_delay_minima_.back().second >= lo)
+    forward_delay_minima_.pop_back();
+  forward_delay_minima_.emplace_back(now, lo);
+  const double baseline = forward_delay_minima_.front().second;
+  const auto utc = std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now().time_since_epoch()).count();
+  const auto log = [&](const char* name, double value) {
+    logger_->LogSingleValueMetric(name, test_case_name_, value,
+        webrtc::test::Unit::kUnitless,
+        webrtc::test::ImprovementDirection::kSmallerIsBetter,
+        {{"timestamp_ms", std::to_string(utc)}});
+  };
+  log("forward_queue_delay_batch_min_ms", std::max(0.0, lo - baseline));
+  log("forward_queue_delay_batch_max_ms", std::max(0.0, hi - baseline));
+  log("forward_delay_relative_batch_min_ms", lo);
+  log("forward_delay_baseline_relative_ms", baseline);
+  log("forward_delay_valid_packets", count);
+  log("forward_delay_baseline_age_ms",
+      (now - forward_delay_minima_.front().first) / 1000.0);
+  log("forward_delay_observation_span_ms", (now - forward_delay_start_us_) / 1000.0);
+}
