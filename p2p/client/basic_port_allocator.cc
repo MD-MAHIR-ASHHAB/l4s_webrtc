@@ -738,6 +738,29 @@ std::vector<const Network*> BasicPortAllocatorSession::GetNetworks() {
     FilterNetworks(&networks, costly_filter);
   }
 
+
+  // C11_EXPERIMENT_NETWORK_FILTER
+  std::vector<const Network*> filtered_networks;
+  for (const Network* network : networks) {
+    const std::string ip = network->GetBestIP().ToString();
+    if (ip.rfind("10.0.", 0) == 0) {
+      filtered_networks.push_back(network);
+      RTC_LOG(LS_INFO) << "Using interface: " << network->name()
+                       << " with IP: " << ip;
+    } else {
+      RTC_LOG(LS_INFO) << "Skipping interface: " << network->name()
+                       << " with IP: " << ip;
+    }
+  }
+  if (!filtered_networks.empty()) {
+    networks = filtered_networks;
+    RTC_LOG(LS_INFO) << "Applied 10.0.x.x filtering, networks count: "
+                     << networks.size();
+  } else {
+    RTC_LOG(LS_WARNING)
+        << "No 10.0.x.x networks found, using all networks as fallback";
+  }
+
   // Lastly, if we have a limit for the number of IPv6 network interfaces (by
   // default, it's 5), pick IPv6 networks from different interfaces in a
   // priority order and stick to the limit.

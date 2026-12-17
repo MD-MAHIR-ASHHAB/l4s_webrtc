@@ -144,7 +144,18 @@ void PeerConnectionClient::OnResolveResult(
 }
 
 void PeerConnectionClient::DoConnect() {
-  if (!server_address_.IsLoopbackIP()) {
+
+  // C11_TESTBED_SIGNALING
+  const char* allow_http =
+      std::getenv("WEBRTC_TEST_ALLOW_HTTP_SIGNALING");
+  const bool allow_testbed_http =
+      allow_http && std::string(allow_http) == "1" &&
+      server_address_.ipaddr().ToString() == "10.0.5.2" &&
+      (server_address_.port() == 8888 ||
+       server_address_.port() == 8889 ||
+       server_address_.port() == 8890);
+  if (!server_address_.IsLoopbackIP() && !allow_testbed_http) {
+
     RTC_LOG(LS_ERROR) << "Refusing to connect to non-loopback server "
                       << server_address_.ToString()
                       << " over unencrypted HTTP.";

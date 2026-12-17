@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <limits>
+#include <vector>
 #include <optional>
 #include <utility>
 
@@ -48,7 +50,16 @@ ScreamNetworkController::ScreamNetworkController(NetworkControllerConfig config)
       max_seen_total_allocated_bitrate_(
           config.stream_based_config.max_total_allocated_bitrate.value_or(
               DataRate::Zero())) {
+  ResetC11Observers();
   UpdateScreamTargetBitrateConstraints();
+}
+
+void ScreamNetworkController::ResetC11Observers() {
+  experiment_logger_.ResetState();
+  experiment_acked_ = std::make_unique<AcknowledgedBitrateEstimator>(&env_.field_trials());
+  experiment_alr_ = std::make_unique<AlrDetector>(env_);
+  experiment_previously_in_alr_ = false;
+  experiment_last_acked_ = DataRate::Zero();
 }
 
 void ScreamNetworkController::UpdateScreamTargetBitrateConstraints() {
@@ -114,6 +125,7 @@ NetworkControlUpdate ScreamNetworkController::OnNetworkRouteChange(
       std::clamp(starting_rate_, min_target_rate_, max_target_rate_);
 
   scream_.emplace(env_);
+  ResetC11Observers();
   first_update_created_ = false;
   encoder_paused_due_to_congestion_ = false;
   reported_target_rate_ = DataRate::Zero();
@@ -127,6 +139,11 @@ NetworkControlUpdate ScreamNetworkController::OnNetworkRouteChange(
 
 NetworkControlUpdate ScreamNetworkController::OnProcessInterval(
     ProcessInterval msg) {
+  // Observation only: these estimates never enter SCReAM's control loop.
+  experiment_logger_.Tick(msg.at_time.us(), scream_->target_rate().bps<double>() / 1e6,
+                          experiment_last_acked_.bps<double>() / 1e6);
+  if (scream_->target_rate().IsFinite() && scream_->target_rate() > DataRate::Zero())
+    experiment_alr_->SetEstimatedBitrate(scream_->target_rate());
   if (msg.pacer_queue) {
     pacer_queue_size_ = *msg.pacer_queue;
   }
@@ -142,11 +159,18 @@ NetworkControlUpdate ScreamNetworkController::OnRemoteBitrateReport(
 
 NetworkControlUpdate ScreamNetworkController::OnRoundTripTimeUpdate(
     RoundTripTimeUpdate msg) {
+  if (!msg.smoothed && msg.round_trip_time.IsFinite() && !msg.round_trip_time.IsZero())
+    experiment_logger_.Rtt(env_.clock().CurrentTime().us(), msg.round_trip_time.ms<double>());
   // Scream uses Smoothed RTT from TransportFeedback.
   return NetworkControlUpdate();
 }
 
 NetworkControlUpdate ScreamNetworkController::OnSentPacket(SentPacket msg) {
+  if (msg.send_time.IsFinite()) {
+    experiment_logger_.Sent(msg.send_time.us(), msg.size.bytes());
+    experiment_alr_->OnBytesSent(msg.size, msg.send_time);
+    experiment_acked_->SetAlr(experiment_alr_->GetApplicationLimitedRegionStartTime().has_value());
+  }
   scream_->OnPacketSent(msg.data_in_flight);
   data_in_flight_ = msg.data_in_flight;
   if (encoder_paused_due_to_congestion_) {
@@ -203,6 +227,11 @@ NetworkControlUpdate ScreamNetworkController::OnTargetRateConstraints(
 
 NetworkControlUpdate ScreamNetworkController::OnTransportLossReport(
     TransportLossReport msg) {
+  const double missing = std::numeric_limits<double>::quiet_NaN();
+  experiment_logger_.LossReport(msg.packets_lost_delta, msg.packets_received_delta,
+      msg.receive_time.IsFinite() ? msg.receive_time.us<double>() : missing,
+      msg.start_time.IsFinite() ? msg.start_time.us<double>() : missing,
+      msg.end_time.IsFinite() ? msg.end_time.us<double>() : missing);
   return NetworkControlUpdate();
 }
 
@@ -217,7 +246,50 @@ NetworkControlUpdate ScreamNetworkController::OnNetworkStateEstimate(
 
 NetworkControlUpdate ScreamNetworkController::OnTransportPacketsFeedback(
     TransportPacketsFeedback msg) {
+  if (!msg.packet_feedbacks.empty()) {
+    const bool in_alr = experiment_alr_->GetApplicationLimitedRegionStartTime().has_value();
+    if (experiment_previously_in_alr_ && !in_alr)
+      experiment_acked_->SetAlrEndedTime(msg.feedback_time);
+    experiment_previously_in_alr_ = in_alr;
+    experiment_acked_->IncomingPacketFeedbackVector(msg.SortedByReceiveTime());
+    if (auto estimate = experiment_acked_->bitrate()) experiment_last_acked_ = *estimate;
+    int ce = 0, ect = 0;
+    std::vector<std::pair<int64_t, int64_t>> received;
+    for (const auto& packet : msg.packet_feedbacks) {
+      if (packet.ecn == EcnMarking::kCe) ++ce;
+      if (packet.ecn == EcnMarking::kEct0 || packet.ecn == EcnMarking::kEct1) ++ect;
+      if (packet.receive_time.IsFinite() && packet.sent_packet.send_time.IsFinite())
+        received.emplace_back(packet.receive_time.us(), packet.sent_packet.size.bytes());
+    }
+    experiment_logger_.Received(received);
+    experiment_logger_.Feedback(ce, ect,
+        msg.HasPacketWithEcn() && !msg.HasPacketWithBleachedEct1());
+  }
+  // C11_DELAY_DIAGNOSTICS: observations only; preserve the upstream update.
+  const auto c11_window_before = scream_->ref_window();
+  const auto c11_rate_before = scream_->target_rate();
   scream_->OnTransportPacketsFeedback(msg);
+  if (!msg.packet_feedbacks.empty()) {
+    const auto& delay = scream_->delay_based_congestion_control();
+    if (delay.queue_delay().IsFinite()) {
+      const int64_t utc = ScreamExperimentLogger::UtcMs();
+      experiment_logger_.Record("scream_feedback_time_ms", msg.feedback_time.ms<double>(), utc);
+      experiment_logger_.Record("scream_queue_delay_ms", delay.queue_delay().ms<double>(), utc);
+      experiment_logger_.Record("scream_queue_delay_short_avg_ms", delay.qdelay_short_avg().ms<double>(), utc);
+      experiment_logger_.Record("scream_queue_delay_long_avg_ms", delay.qdelay_long_avg().ms<double>(), utc);
+      const double scale = delay.ref_window_scale_factor_due_to_latency_difference();
+      experiment_logger_.Record("scream_delay_window_scale", scale, utc);
+      experiment_logger_.Record("scream_queue_delay_trend", 1.0 - scale, utc);
+      experiment_logger_.Record("scream_delay_alpha_v", delay.l4s_alpha_v(), utc);
+      experiment_logger_.Record("scream_queue_delay_detected", delay.IsQueueDelayDetected() ? 1.0 : 0.0, utc);
+      experiment_logger_.Record("scream_smoothed_rtt_ms", delay.rtt().ms<double>(), utc);
+      experiment_logger_.Record("scream_ref_window_before_bytes", c11_window_before.bytes<double>(), utc);
+      experiment_logger_.Record("scream_ref_window_after_bytes", scream_->ref_window().bytes<double>(), utc);
+      experiment_logger_.Record("scream_ref_window_delta_bytes", scream_->ref_window().bytes<double>() - c11_window_before.bytes<double>(), utc);
+      experiment_logger_.Record("scream_target_before_mbps", c11_rate_before.bps<double>() / 1e6, utc);
+      experiment_logger_.Record("scream_target_after_mbps", scream_->target_rate().bps<double>() / 1e6, utc);
+    }
+  }
   data_in_flight_ = msg.data_in_flight;
   return CreateUpdate(msg.feedback_time);
 }

@@ -12,6 +12,10 @@
 #define MODULES_CONGESTION_CONTROLLER_SCREAM_SCREAM_NETWORK_CONTROLLER_H_
 
 #include <optional>
+#include <memory>
+#include "modules/congestion_controller/scream/scream_experiment_logger.h"
+#include "modules/congestion_controller/goog_cc/acknowledged_bitrate_estimator.h"
+#include "modules/congestion_controller/goog_cc/alr_detector.h"
 
 #include "api/environment/environment.h"
 #include "api/transport/network_control.h"
@@ -50,6 +54,7 @@ class ScreamNetworkController : public NetworkControllerInterface {
   }
 
  private:
+  void ResetC11Observers();
   void UpdateScreamTargetBitrateConstraints();
   NetworkControlUpdate CreateFirstUpdate(Timestamp now);
   NetworkControlUpdate CreateUpdate(Timestamp now);
@@ -63,6 +68,11 @@ class ScreamNetworkController : public NetworkControllerInterface {
   double CalculateCwndReduceRatio() const;
 
   Environment env_;
+  ScreamExperimentLogger experiment_logger_;
+  std::unique_ptr<AcknowledgedBitrateEstimator> experiment_acked_;
+  std::unique_ptr<AlrDetector> experiment_alr_;
+  bool experiment_previously_in_alr_ = false;
+  DataRate experiment_last_acked_ = DataRate::Zero();
   const ScreamV2Parameters params_;
   const TimeDelta default_pacing_window_;
   const bool allow_initial_bwe_before_media_ = false;

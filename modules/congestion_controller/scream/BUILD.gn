@@ -96,10 +96,13 @@ rtc_library("scream_v2") {
 
 rtc_library("scream_network_controller") {
   sources = [
+    "scream_experiment_logger.h",
     "scream_network_controller.cc",
     "scream_network_controller.h",
   ]
   deps = [
+    "../goog_cc:estimators",
+    "../goog_cc:alr_detector",
     ":scream_v2",
     ":scream_v2_parameters",
     "../../../api/environment",

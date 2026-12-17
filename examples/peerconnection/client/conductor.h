@@ -33,6 +33,8 @@ namespace webrtc {
 class VideoCaptureModule;
 }  // namespace webrtc
 
+class MediaStatsCollector;
+
 class Conductor : public webrtc::PeerConnectionObserver,
                   public webrtc::CreateSessionDescriptionObserver,
                   public PeerConnectionClientObserver,
@@ -126,6 +128,7 @@ class Conductor : public webrtc::PeerConnectionObserver,
   // Send a message to the remote peer.
   void SendMessage(const std::string& json_object);
 
+  std::unique_ptr<MediaStatsCollector> media_stats_collector_;
   int peer_id_;
   bool loopback_;
   const webrtc::Environment env_;

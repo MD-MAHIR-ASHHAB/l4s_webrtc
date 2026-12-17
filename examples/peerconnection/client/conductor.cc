@@ -1,3 +1,5 @@
+#include "api/audio/audio_device.h"
+#include "api/audio/create_audio_device_module.h"
 /*
  *  Copyright 2012 The WebRTC Project Authors. All rights reserved.
  *
@@ -9,6 +11,7 @@
  */
 
 #include "examples/peerconnection/client/conductor.h"
+#include "examples/peerconnection/client/media_stats_collector.h"
 
 #include <cstddef>
 #include <memory>
@@ -92,9 +95,9 @@ class DummySetSessionDescriptionObserver
 
 std::unique_ptr<TestVideoCapturer> CreateCapturer(
     webrtc::TaskQueueFactory& task_queue_factory) {
-  const size_t kWidth = 640;
-  const size_t kHeight = 480;
-  const size_t kFps = 30;
+  const size_t kWidth = 1920;
+  const size_t kHeight = 1080;
+  const size_t kFps = 24;
   std::unique_ptr<webrtc::VideoCaptureModule::DeviceInfo> info(
       webrtc::VideoCaptureFactory::CreateDeviceInfo());
   if (info) {
@@ -157,6 +160,7 @@ Conductor::Conductor(const webrtc::Environment& env,
 }
 
 Conductor::~Conductor() {
+  media_stats_collector_.reset();
   RTC_DCHECK(!peer_connection_);
 }
 
@@ -179,22 +183,21 @@ bool Conductor::InitializePeerConnection() {
   }
 
   webrtc::PeerConnectionFactoryDependencies deps;
+  // C11_DUMMY_AUDIO
+  deps.adm = webrtc::CreateAudioDeviceModule(
+      env_, webrtc::AudioDeviceModule::kDummyAudio);
+  RTC_CHECK(deps.adm.get() != nullptr);
+
   deps.signaling_thread = signaling_thread_.get();
   deps.env = env_,
   deps.audio_encoder_factory = webrtc::CreateBuiltinAudioEncoderFactory();
   deps.audio_decoder_factory = webrtc::CreateBuiltinAudioDecoderFactory();
   deps.video_encoder_factory =
       std::make_unique<webrtc::VideoEncoderFactoryTemplate<
-          webrtc::LibvpxVp8EncoderTemplateAdapter,
-          webrtc::LibvpxVp9EncoderTemplateAdapter,
-          webrtc::OpenH264EncoderTemplateAdapter,
-          webrtc::LibaomAv1EncoderTemplateAdapter>>();
+          webrtc::LibvpxVp8EncoderTemplateAdapter>>();
   deps.video_decoder_factory =
       std::make_unique<webrtc::VideoDecoderFactoryTemplate<
-          webrtc::LibvpxVp8DecoderTemplateAdapter,
-          webrtc::LibvpxVp9DecoderTemplateAdapter,
-          webrtc::OpenH264DecoderTemplateAdapter,
-          webrtc::Dav1dDecoderTemplateAdapter>>();
+          webrtc::LibvpxVp8DecoderTemplateAdapter>>();
   webrtc::EnableMedia(deps);
   peer_connection_factory_ =
       webrtc::CreateModularPeerConnectionFactory(std::move(deps));
@@ -220,6 +223,7 @@ bool Conductor::ReinitializePeerConnectionForLoopback() {
   loopback_ = true;
   std::vector<webrtc::scoped_refptr<webrtc::RtpSenderInterface>> senders =
       peer_connection_->GetSenders();
+  media_stats_collector_.reset();
   peer_connection_ = nullptr;
   // Loopback is only possible if encryption is disabled.
   webrtc::PeerConnectionFactoryInterface::Options options;
@@ -255,6 +259,8 @@ bool Conductor::CreatePeerConnection() {
           config, std::move(pc_dependencies));
   if (error_or_peer_connection.ok()) {
     peer_connection_ = std::move(error_or_peer_connection.value());
+    media_stats_collector_ = MediaStatsCollector::Start(
+        peer_connection_, signaling_thread_.get());
   }
   return peer_connection_ != nullptr;
 }
@@ -262,6 +268,7 @@ bool Conductor::CreatePeerConnection() {
 void Conductor::DeletePeerConnection() {
   main_wnd_->StopLocalRenderer();
   main_wnd_->StopRemoteRenderer();
+  media_stats_collector_.reset();
   peer_connection_ = nullptr;
   peer_connection_factory_ = nullptr;
   local_video_source_ = nullptr;
